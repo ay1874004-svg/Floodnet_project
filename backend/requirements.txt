@@ -1,0 +1,9 @@
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+pillow>=10.0.0
+# torch and segmentation-models-pytorch are only required if a trained checkpoint is
+# present at backend/checkpoints/best.pt (see model_utils.py). The demo heuristic mode
+# runs without them.

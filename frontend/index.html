@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FloodNet — Aerial Damage Assessment</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* ---- Chart-paper / survey-instrument palette ---- */
+    --paper:      #EDF1EE;   /* base: pale ortho-photo basemap paper */
+    --paper-deep: #E3E9E4;
+    --panel:      #FAFCFA;   /* elevated card, near-white */
+    --ink:        #14232B;   /* chart ink */
+    --ink-soft:   #3C4F58;
+    --ink-dim:    #6C7E85;
+    --line:       #C7D2CC;
+    --line-soft:  #DCE4DF;
+
+    --water:      #2A6F97;   /* primary accent: survey/hydrology blue */
+    --water-deep: #1D5273;
+
+    --stage-nom:    #7C8C82;  /* nominal / below action */
+    --stage-action: #D9A429;  /* action stage */
+    --stage-minor:  #DB7F1E;  /* minor flood stage */
+    --stage-major:  #A4291F;  /* major flood stage */
+
+    --font-display:"IBM Plex Sans Condensed", sans-serif;
+    --font-body:"IBM Plex Sans", sans-serif;
+    --font-mono:"IBM Plex Mono", monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0; padding:0;}
+  body{
+    background:
+      linear-gradient(var(--paper), var(--paper)),
+      repeating-linear-gradient(0deg, transparent, transparent 39px, rgba(20,35,43,0.035) 39px, rgba(20,35,43,0.035) 40px),
+      repeating-linear-gradient(90deg, transparent, transparent 39px, rgba(20,35,43,0.035) 39px, rgba(20,35,43,0.035) 40px);
+    color:var(--ink);
+    font-family:var(--font-body);
+    min-height:100vh;
+  }
+  ::selection{ background:var(--water); color:#fff; }
+
+  /* ================= TITLE BLOCK ================= */
+  .titleblock{
+    display:flex; align-items:stretch; border-bottom:2px solid var(--ink);
+    background:var(--panel);
+  }
+  .tb-cell{ padding:14px 22px; display:flex; align-items:center; gap:12px; }
+  .tb-cell + .tb-cell{ border-left:1px solid var(--line); }
+  .tb-mark{
+    width:34px; height:34px; flex-shrink:0;
+  }
+  .tb-brand{ display:flex; flex-direction:column; line-height:1.05; }
+  .tb-brand .name{ font-family:var(--font-display); font-weight:700; font-size:17px; letter-spacing:.04em; }
+  .tb-brand .tag{ font-family:var(--font-mono); font-size:10px; color:var(--ink-dim); letter-spacing:.06em; margin-top:3px;}
+  .tb-title{ flex:1; }
+  .tb-title h1{ font-family:var(--font-display); font-size:19px; font-weight:600; margin:0; letter-spacing:.01em;}
+  .tb-title .sub{ font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); margin-top:3px; letter-spacing:.02em;}
+  .tb-meta{ font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); flex-direction:column; align-items:flex-end; gap:6px; text-align:right; }
+  .tb-meta .row{ display:flex; align-items:center; gap:7px; }
+  .statusdot{ width:7px; height:7px; border-radius:50%; background:var(--ink-dim); }
+  .statusdot.live{ background:#3E8A5C; box-shadow:0 0 0 3px rgba(62,138,92,0.18);}
+  .statusdot.err{ background:var(--stage-major); box-shadow:0 0 0 3px rgba(164,41,31,0.18);}
+
+  /* ================= MAIN GRID ================= */
+  main{
+    padding:28px clamp(16px,3vw,44px) 50px;
+    display:grid; grid-template-columns: minmax(0,1.28fr) minmax(300px,0.9fr);
+    gap:22px; max-width:1400px; margin:0 auto;
+  }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+
+  .panel{
+    background:var(--panel); border:1px solid var(--line);
+  }
+  .panel-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:var(--paper-deep);
+  }
+  .panel-head .label{
+    font-family:var(--font-mono); font-size:10.5px; letter-spacing:.12em; color:var(--ink-soft); font-weight:500;
+  }
+  .panel-head .idx{ font-family:var(--font-mono); font-size:10.5px; color:var(--ink-dim); }
+
+  /* ---- Imagery viewport ---- */
+  .viewport{ position:relative; padding:16px; }
+  .frame{
+    position:relative; border:1px solid var(--line-soft);
+    background:
+      repeating-linear-gradient(0deg, transparent, transparent 23px, rgba(20,35,43,0.05) 23px, rgba(20,35,43,0.05) 24px),
+      repeating-linear-gradient(90deg, transparent, transparent 23px, rgba(20,35,43,0.05) 23px, rgba(20,35,43,0.05) 24px),
+      var(--paper-deep);
+    min-height:360px; display:flex; align-items:center; justify-content:center; overflow:hidden;
+  }
+  .tick{ position:absolute; width:16px; height:16px; z-index:2; pointer-events:none;}
+  .tick.tl{ top:8px; left:8px; border-left:2px solid var(--ink); border-top:2px solid var(--ink);}
+  .tick.tr{ top:8px; right:8px; border-right:2px solid var(--ink); border-top:2px solid var(--ink);}
+  .tick.bl{ bottom:8px; left:8px; border-left:2px solid var(--ink); border-bottom:2px solid var(--ink);}
+  .tick.br{ bottom:8px; right:8px; border-right:2px solid var(--ink); border-bottom:2px solid var(--ink);}
+
+  #dropzone{ text-align:center; padding:30px; cursor:pointer; }
+  #dropzone .icon{ width:40px; height:40px; margin:0 auto 14px; opacity:.55; }
+  #dropzone p{ margin:5px 0; color:var(--ink-dim); font-size:13px; font-family:var(--font-body); }
+  #dropzone .cta{ color:var(--water-deep); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+  #dropzone.hover{ background:rgba(42,111,151,0.06); }
+  #fileInput{ display:none; }
+
+  .imgwrap{ position:relative; width:100%; display:none; }
+  .imgwrap img{ width:100%; display:block; }
+  .coordtag{
+    position:absolute; bottom:10px; left:10px; font-family:var(--font-mono); font-size:10px;
+    background:rgba(250,252,250,0.9); border:1px solid var(--line); padding:3px 8px; letter-spacing:.03em; color:var(--ink-soft);
+  }
+
+  .tabs{ display:flex; border-top:1px solid var(--line-soft); }
+  .tabs button{
+    flex:1; padding:10px; background:var(--panel); border:none; border-right:1px solid var(--line-soft);
+    font-family:var(--font-mono); font-size:11px; letter-spacing:.06em; color:var(--ink-dim); cursor:pointer;
+  }
+  .tabs button:last-child{ border-right:none; }
+  .tabs button.active{ background:var(--ink); color:var(--panel); }
+
+  /* ================= REPORT COLUMN ================= */
+  .report-stack{ display:flex; flex-direction:column; gap:18px; }
+
+  /* ---- Gauge ---- */
+  .box-content{ padding:16px 20px 20px; }
+  .gauge-layout{ display:flex; gap:22px; align-items:flex-start; margin-top:6px; }
+  .gauge-track{
+    position:relative; width:26px; height:220px; border:1px solid var(--ink); flex-shrink:0;
+    display:flex; flex-direction:column-reverse;
+  }
+  .gauge-band{ width:100%; }
+  .gauge-pointer{
+    position:absolute; left:100%; margin-left:6px; transform:translateY(50%);
+    display:flex; align-items:center; gap:6px; transition: bottom 0.7s cubic-bezier(.4,1.4,.4,1);
+  }
+  .gauge-pointer .arrow{ width:0; height:0; border-top:6px solid transparent; border-bottom:6px solid transparent; border-right:8px solid var(--ink); }
+  .gauge-pointer .val{ font-family:var(--font-mono); font-weight:600; font-size:15px; white-space:nowrap; }
+  .gauge-ticks{ position:relative; height:220px; width:18px; font-family:var(--font-mono); font-size:9px; color:var(--ink-dim); }
+  .gauge-ticks span{ position:absolute; left:0; transform:translateY(50%); }
+
+  .stage-readout{ margin-top:16px; }
+  .stage-readout .name{ font-family:var(--font-display); font-size:22px; font-weight:700; letter-spacing:.01em; }
+  .stage-readout .desc{ font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); margin-top:4px; }
+  .stage-legend{ display:flex; gap:14px; margin-top:14px; flex-wrap:wrap; }
+  .stage-legend .item{ display:flex; align-items:center; gap:5px; font-family:var(--font-mono); font-size:9.5px; color:var(--ink-dim); }
+  .stage-legend .sw{ width:9px; height:9px; }
+
+  /* ---- Class composition ---- */
+  .comprow{ display:flex; align-items:center; gap:10px; margin:8px 0; font-size:12px; }
+  .comprow .sw{ width:11px; height:11px; flex-shrink:0; border:1px solid rgba(0,0,0,0.15); }
+  .comprow .nm{ width:150px; flex-shrink:0; color:var(--ink-soft); font-family:var(--font-body); }
+  .comprow .tr{ flex:1; background:var(--paper-deep); height:7px; position:relative; }
+  .comprow .fl{ position:absolute; left:0; top:0; height:100%; }
+  .comprow .pc{ font-family:var(--font-mono); width:46px; text-align:right; flex-shrink:0; color:var(--ink-dim); }
+
+  .metarow{ font-family:var(--font-mono); font-size:10.5px; color:var(--ink-dim); border-top:1px solid var(--line); margin-top:14px; padding-top:12px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;}
+
+  .placeholder-report{ padding:40px 22px; text-align:center; color:var(--ink-dim); font-size:13px; }
+  .placeholder-report svg{ opacity:.4; margin-bottom:10px; }
+  .spinner{ width:20px; height:20px; border:2px solid var(--line); border-top-color:var(--water); border-radius:50%; animation:spin .7s linear infinite; margin:0 auto 12px; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  footer{
+    border-top:2px solid var(--ink); background:var(--panel);
+    padding:12px clamp(16px,3vw,44px); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;
+    font-family:var(--font-mono); font-size:10.5px; color:var(--ink-dim);
+  }
+
+  @media (max-width:640px){
+    .titleblock{ flex-wrap:wrap; }
+    .tb-cell{ padding:12px 16px; }
+    .tb-cell.tb-title{ order:3; flex-basis:100%; border-left:none; border-top:1px solid var(--line); }
+    .tb-meta{ margin-left:auto; align-items:flex-end; }
+    .gauge-layout{ gap:14px; }
+    .comprow .nm{ width:104px; font-size:11px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="titleblock">
+  <div class="tb-cell">
+    <svg class="tb-mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="20" cy="20" r="18" stroke="#14232B" stroke-width="1.4"/>
+      <path d="M6 24 Q13 18 20 24 T34 24" stroke="#2A6F97" stroke-width="2" fill="none"/>
+      <path d="M6 29 Q13 24 20 29 T34 29" stroke="#2A6F97" stroke-width="1.4" fill="none" opacity="0.55"/>
+      <path d="M20 6 L20 16 M14 11 L20 6 L26 11" stroke="#14232B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="tb-brand">
+      <span class="name">FLOODNET</span>
+      <span class="tag">SURVEY UNIT — TRACK 05</span>
+    </div>
+  </div>
+  <div class="tb-cell tb-title">
+    <div>
+      <h1>Aerial Flood &amp; Damage Assessment</h1>
+      <div class="sub">SEMANTIC SEGMENTATION · UAV / SATELLITE IMAGERY</div>
+    </div>
+  </div>
+  <div class="tb-cell tb-meta">
+    <div class="row"><span class="statusdot" id="apiDot"></span><span id="apiText">CHECKING API…</span></div>
+    <div class="row" id="apiUrlLabel"></div>
+  </div>
+</div>
+
+<main>
+  <section class="panel">
+    <div class="panel-head"><span class="label">01 · IMAGERY</span><span class="idx" id="dimsLabel">—</span></div>
+    <div class="viewport">
+      <div class="frame" id="frame">
+        <span class="tick tl"></span><span class="tick tr"></span><span class="tick bl"></span><span class="tick br"></span>
+        <div id="dropzone">
+          <svg class="icon" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="4" y="8" width="32" height="24" stroke="#14232B" stroke-width="1.4"/>
+            <circle cx="20" cy="20" r="6" stroke="#14232B" stroke-width="1.4"/>
+            <path d="M4 28 L14 20 L20 25 L28 16 L36 24" stroke="#2A6F97" stroke-width="1.4"/>
+          </svg>
+          <p><span class="cta">Click to upload</span> or drag aerial imagery</p>
+          <p>JPEG / PNG · UAV or satellite frame</p>
+        </div>
+        <input type="file" id="fileInput" accept="image/jpeg,image/png">
+        <div class="imgwrap" id="imgwrap">
+          <img id="preview" src="" alt="uploaded aerial image">
+          <span class="coordtag" id="imgTag">ORIGINAL FRAME</span>
+        </div>
+      </div>
+      <div class="tabs" id="tabs" style="display:none;">
+        <button id="btnOriginal" class="active">ORIGINAL</button>
+        <button id="btnOverlay">OVERLAY</button>
+        <button id="btnMask">CLASS MASK</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="report-stack">
+    <div class="panel" id="gaugePanel">
+      <div class="panel-head"><span class="label">02 · FLOOD STAGE GAUGE</span><span class="idx">% AREA AFFECTED</span></div>
+      <div class="placeholder-report" id="reportPlaceholder">
+        <svg width="28" height="28" viewBox="0 0 40 40" fill="none"><rect x="14" y="4" width="12" height="32" rx="6" stroke="#6C7E85" stroke-width="1.4"/><line x1="14" y1="14" x2="26" y2="14" stroke="#6C7E85" stroke-width="1.4"/></svg>
+        <div>Upload an aerial frame to read the gauge.</div>
+      </div>
+      <div class="box-content" id="gaugeContent" style="display:none;">
+        <div class="gauge-layout">
+          <div class="gauge-track" id="gaugeTrack">
+            <div class="gauge-band" style="height:70%; background:var(--stage-nom);"></div>
+            <div class="gauge-band" style="height:8%; background:var(--stage-action);"></div>
+            <div class="gauge-band" style="height:12%; background:var(--stage-minor);"></div>
+            <div class="gauge-band" style="height:10%; background:var(--stage-major);"></div>
+            <div class="gauge-pointer" id="gaugePointer" style="bottom:0%;">
+              <span class="arrow"></span><span class="val" id="gaugeVal">0%</span>
+            </div>
+          </div>
+          <div class="gauge-ticks">
+            <span style="bottom:0%;">0</span>
+            <span style="bottom:70%;">2</span>
+            <span style="bottom:78%;">10</span>
+            <span style="bottom:90%;">30</span>
+            <span style="bottom:100%;">100</span>
+          </div>
+        </div>
+        <div class="stage-readout">
+          <div class="name" id="stageName">—</div>
+          <div class="desc" id="stageDesc">—</div>
+        </div>
+        <div class="stage-legend">
+          <span class="item"><span class="sw" style="background:var(--stage-nom);"></span>NOMINAL &lt;2%</span>
+          <span class="item"><span class="sw" style="background:var(--stage-action);"></span>ACTION 2–10%</span>
+          <span class="item"><span class="sw" style="background:var(--stage-minor);"></span>MINOR 10–30%</span>
+          <span class="item"><span class="sw" style="background:var(--stage-major);"></span>MAJOR ≥30%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="compPanel" style="display:none;">
+      <div class="panel-head"><span class="label">03 · CLASS COMPOSITION</span><span class="idx" id="modeLabel">—</span></div>
+      <div class="box-content">
+        <div id="compRows"></div>
+        <div class="metarow" id="metaRow"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>FloodNet dataset · Rahnemoonfar et al. 2021 · U-Net (ResNet-34 encoder)</span>
+  <span>Demo mode uses an HSV heuristic when no trained checkpoint is loaded</span>
+</footer>
+
+<script>
+const API_BASE = "http://localhost:8000";
+document.getElementById("apiUrlLabel").textContent = API_BASE.replace("http://","");
+
+const CLASS_COLORS_CSS = {
+  "Background": "#3C4F58", "Building-Flooded": "#A4291F", "Building-Non-Flooded": "#4C7FA6",
+  "Road-Flooded": "#DB7F1E", "Road-Non-Flooded": "#8C9490", "Water": "#2A6F97",
+  "Tree": "#3E7A4A", "Vehicle": "#D9A429", "Pool": "#2A9D8F", "Grass": "#7CA860"
+};
+
+async function checkHealth(){
+  const dot = document.getElementById("apiDot");
+  const text = document.getElementById("apiText");
+  try{
+    const res = await fetch(API_BASE + "/health");
+    const data = await res.json();
+    dot.className = "statusdot live";
+    text.textContent = `ONLINE · ${data.model_mode.toUpperCase()}`;
+  }catch(e){
+    dot.className = "statusdot err";
+    text.textContent = "API UNREACHABLE";
+  }
+}
+checkHealth();
+
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+const frame = document.getElementById("frame");
+const imgwrap = document.getElementById("imgwrap");
+const preview = document.getElementById("preview");
+const imgTag = document.getElementById("imgTag");
+const tabs = document.getElementById("tabs");
+const dimsLabel = document.getElementById("dimsLabel");
+
+dropzone.addEventListener("click", () => fileInput.click());
+["dragover","dragleave","drop"].forEach(evt=>{
+  frame.addEventListener(evt, e=>{
+    e.preventDefault();
+    frame.classList.toggle("hover", evt==="dragover");
+  });
+});
+frame.addEventListener("drop", e=>{ const f = e.dataTransfer.files[0]; if(f) handleFile(f); });
+fileInput.addEventListener("change", e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); });
+
+let lastResult = null, originalDataUrl = null;
+
+function handleFile(file){
+  const reader = new FileReader();
+  reader.onload = e => {
+    originalDataUrl = e.target.result;
+    dropzone.style.display = "none";
+    preview.src = originalDataUrl;
+    imgwrap.style.display = "block";
+    imgTag.textContent = "ORIGINAL FRAME";
+    tabs.style.display = "none";
+    runInference(file);
+  };
+  reader.readAsDataURL(file);
+}
+
+function setActiveTab(id){ ["btnOriginal","btnOverlay","btnMask"].forEach(b=>document.getElementById(b).classList.toggle("active", b===id)); }
+document.getElementById("btnOriginal").onclick = ()=>{ preview.src = originalDataUrl; imgTag.textContent="ORIGINAL FRAME"; setActiveTab("btnOriginal"); };
+document.getElementById("btnOverlay").onclick = ()=>{ if(lastResult){ preview.src = "data:image/png;base64," + lastResult.overlay_png_base64; imgTag.textContent="OVERLAY"; setActiveTab("btnOverlay"); } };
+document.getElementById("btnMask").onclick = ()=>{ if(lastResult){ preview.src = "data:image/png;base64," + lastResult.segmentation_mask_png_base64; imgTag.textContent="CLASS MASK"; setActiveTab("btnMask"); } };
+
+async function runInference(file){
+  document.getElementById("reportPlaceholder").innerHTML = `<div class="spinner"></div><div>Reading segmentation…</div>`;
+  document.getElementById("gaugeContent").style.display = "none";
+  document.getElementById("compPanel").style.display = "none";
+
+  const form = new FormData();
+  form.append("file", file);
+  try{
+    const res = await fetch(API_BASE + "/predict", { method:"POST", body: form });
+    if(!res.ok) throw new Error("request failed: " + res.status);
+    const data = await res.json();
+    lastResult = data;
+    tabs.style.display = "flex";
+    setActiveTab("btnOriginal");
+    dimsLabel.textContent = `${data.image_size.width}×${data.image_size.height} PX`;
+    renderReport(data);
+  }catch(err){
+    document.getElementById("reportPlaceholder").innerHTML = `<div>Could not reach the FloodNet API.<br>Start it with <code>uvicorn app:app --port 8000</code></div>`;
+  }
+}
+
+function stageFromPct(pct){
+  if(pct < 2)  return { name:"NOMINAL",       color:"var(--stage-nom)",    desc:"No significant flooding detected", trackPct: pct/2*10 };
+  if(pct < 10) return { name:"ACTION STAGE",  color:"var(--stage-action)", desc:"Minor flooding present — monitor", trackPct: 10 + (pct-2)/8*10 };
+  if(pct < 30) return { name:"MINOR FLOOD STAGE", color:"var(--stage-minor)", desc:"Moderate flooding — localized damage likely", trackPct: 20 + (pct-10)/20*12 };
+  return { name:"MAJOR FLOOD STAGE", color:"var(--stage-major)", desc:"Severe flooding — widespread damage likely", trackPct: Math.min(32 + (pct-30)/70*68, 100) };
+}
+
+function renderReport(data){
+  document.getElementById("reportPlaceholder").style.display = "none";
+  document.getElementById("gaugeContent").style.display = "block";
+  document.getElementById("compPanel").style.display = "block";
+
+  const pct = data.flood_percentage;
+  const stage = stageFromPct(pct);
+  document.getElementById("gaugeVal").textContent = pct.toFixed(1) + "%";
+  document.getElementById("gaugePointer").style.bottom = stage.trackPct + "%";
+  document.getElementById("stageName").textContent = stage.name;
+  document.getElementById("stageName").style.color = stage.color;
+  document.getElementById("stageDesc").textContent = stage.desc;
+
+  const rows = Object.entries(data.class_pixel_percentages).sort((a,b)=>b[1]-a[1])
+    .map(([name,p])=>`
+      <div class="comprow">
+        <span class="sw" style="background:${CLASS_COLORS_CSS[name]}"></span>
+        <span class="nm">${name}</span>
+        <span class="tr"><span class="fl" style="width:${Math.min(100,p)}%; background:${CLASS_COLORS_CSS[name]}"></span></span>
+        <span class="pc">${p.toFixed(1)}%</span>
+      </div>`).join("");
+  document.getElementById("compRows").innerHTML = rows;
+  document.getElementById("modeLabel").textContent = data.model_mode.toUpperCase();
+  document.getElementById("metaRow").innerHTML = `
+    <span>INFERENCE: ${data.inference_time_ms}ms</span>
+    <span>MODE: ${data.model_mode}</span>
+    <span>FRAME: ${data.image_size.width}×${data.image_size.height}</span>`;
+}
+</script>
+</body>
+</html>
